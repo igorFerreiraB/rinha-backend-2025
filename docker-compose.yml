@@ -59,6 +59,7 @@ services:
       - PP_FALLBACK=http://payment-processor-fallback:8080
       - WORKERS=8
     depends_on: [redis]
+    restart: unless-stopped
     deploy:
       resources:
         limits:
@@ -66,6 +67,23 @@ services:
           memory: "40MB"
     networks: [default, payment-processor]
 
+  worker_health:
+    build: ./workers/health
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - PP_DEFAULT=http://payment-processor-default:8080
+      - PP_FALLBACK=http://payment-processor-fallback:8080
+      - TICK_MS=5000
+    depends_on: [redis]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: "20MB"
+    networks: [default, payment-processor]
+    
 networks:
   payment-processor:
     external: true

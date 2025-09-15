@@ -39,43 +39,32 @@ $server->on('request', function (Request $req, Response $res) use ($redisHost,$r
   $path = parse_url($req->server['request_uri'] ?? '/', PHP_URL_PATH) ?: '/';
   $method = strtoupper($req->server['request_method'] ?? 'GET');
 
-  // POST /payments  -> enfileira
   if ($method === 'POST' && $path === '/payments') {
     $raw = $req->rawContent() ?: '{}';
     $in = json_decode($raw, true);
     $cid = $in['correlationId'] ?? '';
     $amount = isset($in['amount']) ? (float)$in['amount'] : null;
 
-    if (!is_string($cid) || !preg_match('/^[0-9a-fA-F-]{36}$/', $cid) || $amount === null || $amount <= 0) {
-      return respond($res, 422, ['error' => 'invalid payload']);
-    }
-
-    // idempotência de recepção: se já visto, só ACK
     if (!$r->set("seen:$cid",'1',['nx','ex'=>3600])) {
       return respond($res, 202, ['message'=>'ok (queued)']);
     }
 
-    $epoch = time();
     $msg = json_encode([
       'correlationId' => $cid,
       'amount'        => $amount,
-      'requestedAt'   => gmdate('Y-m-d\TH:i:s.000\Z', $epoch),
-      'epoch'         => $epoch
+      'requestedAt'   => gmdate('Y-m-d\TH:i:s.000\Z'),
     ], JSON_UNESCAPED_SLASHES);
 
-    // LPush para throughput; workers consumirão via BRPOP
     $r->lPush(KEY_Q, $msg);
     return respond($res, 202, ['message'=>'ok (queued)']);
   }
 
-  // GET /payments-summary[?from=...&to=...]
   if ($method === 'GET' && $path === '/payments-summary') {
     $from = $req->get['from'] ?? null;
     $to   = $req->get['to']   ?? null;
 
     $procs = ['default','fallback'];
 
-    // sem janela: O(1) via contadores acumulados
     if ($from === null && $to === null) {
       $out = [];
       foreach ($procs as $p) {
@@ -86,9 +75,8 @@ $server->on('request', function (Request $req, Response $res) use ($redisHost,$r
       return respond($res, 200, $out);
     }
 
-    // com janela: zset por score (epoch seg)
     $min = $from ? strtotime($from) : '-inf';
-    $max = $to   ? strtotime($to)   : '+inf'; // se preferir 'to' exclusivo: strtotime($to) - 1
+    $max = $to   ? (strtotime($to) - 1) : '+inf';
 
     $out = [];
     foreach ($procs as $p) {
